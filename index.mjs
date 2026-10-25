@@ -44,14 +44,84 @@ function findEvent(uid) {
   }
   throw new Error("Event not found: " + uid);
 }
-function describe(ev, calName) {
+// The event object (README "The event object"); every read path builds it here.
+function toEvent(uid, title, start, end, allDay, location, notes, calendar, recurring) {
   return {
-    uid: ev.uid(), title: ev.summary(),
-    start: fmt(ev.startDate()), end: fmt(ev.endDate()),
-    allDay: ev.alldayEvent(),
-    location: ev.location() || "", notes: ev.description() || "",
-    calendar: calName
+    uid: uid, title: title || "", start: fmt(start), end: fmt(end), allDay: !!allDay,
+    location: location || "", notes: notes || "", calendar: calendar, recurring: !!recurring
   };
+}
+function describe(ev, calName) {
+  return toEvent(ev.uid(), ev.summary(), ev.startDate(), ev.endDate(), ev.alldayEvent(),
+    ev.location(), ev.description(), calName, ev.recurrence());
+}
+const EK_EVENT = 0; // EKEntityTypeEvent
+const nsDate = d => $.NSDate.dateWithTimeIntervalSince1970(d.getTime() / 1000);
+const jsDate = d => new Date(Number(d.timeIntervalSince1970) * 1000);
+const bool = x => Number(x) === 1; // bridged BOOL
+function ekToEvent(ev) {
+  const allDay = bool(ev.allDay), e = jsDate(ev.endDate);
+  return toEvent(ObjC.unwrap(ev.calendarItemExternalIdentifier), ObjC.unwrap(ev.title), jsDate(ev.startDate),
+    allDay ? dayAfter(e) : e, // EventKit ends all-day events at 23:59:59 of the last day
+    allDay, ObjC.unwrap(ev.location), ObjC.unwrap(ev.notes), ObjC.unwrap(ev.calendar.title), bool(ev.hasRecurrenceRules));
+}
+// Read access for EventKit; asks once while undecided (bounded wait). Write-only access is not enough.
+function ekAccess(store) {
+  const status = () => Number($.EKEventStore.authorizationStatusForEntityType(EK_EVENT)); // bridged value, not a JS number
+  if (status() === 0) { // not determined
+    let done = false;
+    const cb = () => { done = true; };
+    if (store.respondsToSelector("requestFullAccessToEventsWithCompletion:")) store.requestFullAccessToEventsWithCompletion(cb);
+    else store.requestAccessToEntityTypeCompletion(EK_EVENT, cb);
+    const until = Date.now() + 5000;
+    while (!done && Date.now() < until) $.NSRunLoop.currentRunLoop.runUntilDate($.NSDate.dateWithTimeIntervalSinceNow(0.1));
+  }
+  return status() === 3; // full access
+}
+// Events in [start, end) via EventKit, which expands recurring events into occurrences; null without access.
+function ekEvents(start, end, calName) {
+  ObjC.import("EventKit");
+  const store = $.EKEventStore.alloc.init;
+  if (!ekAccess(store)) return null;
+  let cals = store.calendarsForEntityType(EK_EVENT);
+  if (calName) {
+    const hit = cals.js.find(c => ObjC.unwrap(c.title) === calName); // first match, like findCal
+    if (!hit) throw new Error("Calendar not found: " + calName);
+    cals = $.NSArray.arrayWithObject(hit);
+  }
+  const s = parse(start), e = parse(end);
+  const pred = store.predicateForEventsWithStartDateEndDateCalendars(nsDate(s), nsDate(e), cals);
+  // Same overlap test as calEvents: end is exclusive.
+  return store.eventsMatchingPredicate(pred).js
+    .filter(ev => jsDate(ev.startDate) < e && jsDate(ev.endDate) > s)
+    .map(ekToEvent);
+}
+// Deletes exactly one occurrence of a recurring event (EKSpanThisEvent); returns it as it was.
+function ekDeleteOccurrence(uid, occurrence) {
+  ObjC.import("EventKit");
+  const store = $.EKEventStore.alloc.init;
+  if (!ekAccess(store))
+    throw new Error("Deleting one occurrence needs full Calendars access (System Settings › Privacy & Security › Calendars).");
+  const at = parse(occurrence);
+  const pred = store.predicateForEventsWithStartDateEndDateCalendars(nsDate(at), nsDate(new Date(at.getTime() + 60000)),
+    store.calendarsForEntityType(EK_EVENT));
+  const ev = store.eventsMatchingPredicate(pred).js.find(x =>
+    ObjC.unwrap(x.calendarItemExternalIdentifier) === uid && jsDate(x.startDate).getTime() === at.getTime());
+  if (!ev) throw new Error("Occurrence not found: " + uid + " at " + occurrence);
+  if (!bool(ev.hasRecurrenceRules)) throw new Error("Not a recurring event: delete it without occurrence.");
+  const d = ekToEvent(ev);
+  if (!bool(store.removeEventSpanCommitError(ev, 0, true, $()))) throw new Error("Calendar refused to delete the occurrence.");
+  return d;
+}
+// Fallback without EventKit access: Calendar.app's whose filter finds recurring events only as the series original.
+function calEvents(start, end, calName) {
+  const s = parse(start), e = parse(end);
+  const out = [];
+  for (const c of calName ? [findCal(calName)] : Cal.calendars()) {
+    const evs = c.events.whose({ _and: [{ startDate: { _lessThan: e } }, { endDate: { _greaterThan: s } }] })();
+    for (const ev of evs) out.push(describe(ev, c.name()));
+  }
+  return out;
 }
 function setRange(ev, start, end) {
   const allDay = ev.alldayEvent();
@@ -169,7 +239,8 @@ server.registerTool(
       `Lists events in a time range. start/end as 'YYYY-MM-DD' or 'YYYY-MM-DDTHH:MM' (local time). end is exclusive. ` +
       `The range may span at most ${MAX_RANGE_DAYS} days. Returns { events, truncated }: at most limit events ` +
       `(default ${DEFAULT_LIMIT}, max ${MAX_LIMIT}) sorted by start, plus a note when more exist. ` +
-      "Recurring events appear only as the series original.",
+      "Recurring events appear once per occurrence (recurring=true); occurrences share the series uid. " +
+      "Without Calendars access the result carries a 'warning' and recurring events appear only as the series original.",
     inputSchema: z.strictObject({
       start: DATE,
       end: DATE,
@@ -187,30 +258,26 @@ server.registerTool(
   wrap(async (p, signal) => {
     if (spanDays(p.start, p.end) > MAX_RANGE_DAYS)
       throw new Error(`Range too long: at most ${MAX_RANGE_DAYS} days per call. Split the query.`);
-    /** @type {unknown[]} */
-    const all = await jxa(
+    /** @type {{ events: unknown[], warning?: string }} */
+    const { events: all, warning } = await jxa(
       `
-      const s = parse(P.start), e = parse(P.end);
-      const cals = P.calendar ? [findCal(P.calendar)] : Cal.calendars();
-      const out = [];
-      for (const c of cals) {
-        const evs = c.events.whose({ _and: [
-          { startDate: { _lessThan: e } },
-          { endDate: { _greaterThan: s } }
-        ] })();
-        for (const ev of evs) out.push(describe(ev, c.name()));
+      let out = ekEvents(P.start, P.end, P.calendar), warning;
+      if (!out) {
+        warning = "Recurring events appear only as the series original. Grant full Calendars access in System Settings › Privacy & Security › Calendars.";
+        out = calEvents(P.start, P.end, P.calendar);
       }
       out.sort((a, b) => a.start.localeCompare(b.start));
-      return out;
+      return { events: out, warning };
       `,
       p,
       signal,
     );
     const limit = p.limit ?? DEFAULT_LIMIT;
     const events = all.slice(0, limit);
-    if (all.length <= limit) return { events, truncated: false };
+    const extra = warning ? { warning } : {};
+    if (all.length <= limit) return { events, truncated: false, ...extra };
     const note = `Showing the first ${limit} of ${all.length} events. Narrow the range, pass calendar or raise limit (max ${MAX_LIMIT}).`;
-    return { events, truncated: true, note };
+    return { events, truncated: true, note, ...extra };
   }),
 );
 
@@ -274,7 +341,8 @@ server.registerTool(
     title: "Update event",
     description:
       "Updates an event by uid (from list_events). Only the given fields are changed. start/end as 'YYYY-MM-DD' or 'YYYY-MM-DDTHH:MM' (local time). " +
-      "For all-day events end = last day inclusive. Only start given: the event moves and keeps its duration.",
+      "For all-day events end = last day inclusive. Only start given: the event moves and keeps its duration. " +
+      "For recurring=true, title/location/notes change the whole series and start/end are rejected.",
     inputSchema: z.strictObject({
       uid: z.string(),
       title: z.string().optional(),
@@ -289,6 +357,8 @@ server.registerTool(
     jxa(
       `
       const { ev, cal } = findEvent(P.uid);
+      if ((P.start != null || P.end != null) && ev.recurrence())
+        throw new Error("Recurring event: start/end would move the whole series. Change the time in Calendar.app.");
       if (P.title != null) ev.summary = P.title;
       if (P.location != null) ev.location = P.location;
       if (P.notes != null) ev.description = P.notes;
@@ -305,15 +375,26 @@ server.registerTool(
   "delete_event",
   {
     title: "Delete event",
-    description: "Deletes an event by uid. Ask the user to confirm first.",
-    inputSchema: z.strictObject({ uid: z.string() }),
+    description:
+      "Deletes an event by uid. Ask the user to confirm first. A recurring event (recurring=true) is rejected without " +
+      "occurrence: ask the user whether to delete only that occurrence, then pass occurrence = its start from list_events. " +
+      "A whole series cannot be deleted with this tool.",
+    inputSchema: z.strictObject({
+      uid: z.string(),
+      occurrence: DATE.optional().describe(
+        "Start of the single occurrence to delete (from list_events); recurring events only",
+      ),
+    }),
     annotations: { destructiveHint: true, idempotentHint: true, openWorldHint: false },
   },
   wrap((p, signal) =>
     jxa(
       `
+      if (P.occurrence != null) return { deleted: ekDeleteOccurrence(P.uid, P.occurrence) };
       const { ev, cal } = findEvent(P.uid);
       const d = describe(ev, cal.name());
+      if (d.recurring)
+        throw new Error("Recurring event: ask the user whether to delete only one occurrence, then pass occurrence. A whole series can only be deleted in Calendar.app.");
       Cal.delete(ev);
       return { deleted: d };
       `,

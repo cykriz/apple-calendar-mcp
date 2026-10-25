@@ -32,6 +32,7 @@ Work through the items in order in a new chat in Claude Desktop. After each step
 
 - [ ] The server shows up in Claude Desktop under "Local MCP servers" as "Running".
 - [ ] macOS asks for the Automation permission, and you granted it.
+- [ ] macOS asks for Calendars access, and you granted full access.
 - [ ] "List my calendars" returns all calendars with name and `writable`.
 - [ ] "What events do I have tomorrow?" returns the right events with the right times.
 - [ ] Create a timed event in the test calendar. Does it appear at the right time?
@@ -42,7 +43,10 @@ Work through the items in order in a new chat in Claude Desktop. After each step
 - [ ] Move the start time of a test event. Does the duration stay the same?
 - [ ] Delete a test event. Is it gone in Calendar.app?
 - [ ] Deliberately use a wrong calendar name. Do you get the message "Calendar not found"?
-- [ ] Query a range that contains a recurring event and note the behaviour (see [Known Limitations](#known-limitations)).
+- [ ] Ask for a day on which a weekly event that started months ago recurs. Does it appear with `recurring: true` and without a `warning`?
+- [ ] Ask for a range with an all-day event. Is its `end` the day after the last day, 00:00?
+- [ ] Ask Claude to move a recurring event. Do you get the error "Recurring event: start/end would move the whole series"?
+- [ ] Ask Claude to delete one occurrence of a recurring test event. Does it ask first, and is only that occurrence gone in Calendar.app?
 
 <!-- load-bearing -->
 ## Requirements
@@ -50,7 +54,7 @@ Work through the items in order in a new chat in Claude Desktop. After each step
 * A Mac with macOS and Calendar.app.
 * Claude Desktop (the desktop app, not the web version and not the mobile app).
 * [Bun](https://bun.sh) as the runtime. Bun runs JavaScript files, similar to Node.
-* Internet only once, for `bun install`. After that everything runs locally.
+* Internet only once, to get the code and run `bun install`. After that everything runs locally.
 
 The server itself consists of these files:
 
@@ -89,9 +93,12 @@ Expected: `/opt/homebrew/bin/bun`. You need this path later in the configuration
 
 If Bun is missing, install it following the instructions on [bun.sh](https://bun.sh).
 
-### 2. Install dependencies
+### 2. Get the code and install dependencies
+
+Clone the repository into a folder of your choice; the URL is on the repository page under **Code**. Use `git clone`, not the ZIP download: `bun install` needs the git folder to set up the development hooks.
 
 ```bash
+git clone <repository-url> /path/to/apple-calendar
 cd /path/to/apple-calendar
 bun install
 ```
@@ -131,6 +138,8 @@ If not: click "Show logs" and see the [Troubleshooting](#troubleshooting) sectio
 On first access to the calendar, macOS asks whether the app may control Calendar.app. Click "Allow".
 
 If you declined by mistake, you can change it later: System Settings, then "Privacy & Security", then "Automation". Turn on the "Calendar" switch for the matching entry.
+
+`list_events` also asks for **Calendars** access. Grant full access, not "Add Events Only" (effect without it: see [list_events](#list_events)). Change it under System Settings, then "Privacy & Security", then "Calendars".
 
 ### 8. Test
 
@@ -222,6 +231,7 @@ Values in another format and impossible dates such as `2026-02-30` are rejected 
 | `location` | Location, otherwise empty text. |
 | `notes` | Notes, otherwise empty text. |
 | `calendar` | Name of the calendar. |
+| `recurring` | `true` if the event belongs to a recurring series. All occurrences share the series `uid`; `update_event` changes the whole series, `delete_event` deletes one occurrence (see there). |
 | `warning` | Only from `create_event`, only when the alert could not be set: the reason. |
 
 Example:
@@ -235,7 +245,8 @@ Example:
   "allDay": false,
   "location": "",
   "notes": "",
-  "calendar": "Private"
+  "calendar": "Private",
+  "recurring": false
 }
 ```
 
@@ -260,7 +271,7 @@ Example:
 
 ### list_events
 
-**Purpose:** Lists events in a time range. It finds all events that touch the range. An event that starts before `start` and ends after it is included as well.
+**Purpose:** Lists events in a time range. It finds all events that touch the range. An event that starts before `start` and ends after it is included as well. A recurring event appears once per occurrence in the range, each with `recurring: true` and the same series `uid`.
 
 | Parameter | Required | Meaning |
 |---|---|---|
@@ -280,6 +291,8 @@ The range may span at most 31 days. A longer range returns the error "Range too 
   "note": "Showing the first 100 of 140 events. Narrow the range, pass calendar or raise limit (max 500)."
 }
 ```
+
+Without full Calendars access (see [7. Allow calendar access](#7-allow-calendar-access)) the result also carries `warning`: "Recurring events appear only as the series original. Grant full Calendars access in System Settings › Privacy & Security › Calendars." Recurring events then appear only at the date of the series original.
 
 **Example:** "What's in my Work calendar next week?"
 
@@ -324,6 +337,8 @@ The range may span at most 31 days. A longer range returns the error "Range too 
 * Only `end` given: only the end changes.
 * Both given: both are set.
 
+**Recurring events** (`recurring: true`): `title`, `location` and `notes` change the whole series. `start` and `end` are rejected with "Recurring event: start/end would move the whole series. Change the time in Calendar.app."
+
 **Not changeable** with this tool: calendar, all-day yes or no, alerts.
 
 **Returns:** the event object after the change.
@@ -337,6 +352,9 @@ The range may span at most 31 days. A longer range returns the error "Range too 
 | Parameter | Required | Meaning |
 |---|---|---|
 | `uid` | yes | Identifier of the event (from `list_events`). |
+| `occurrence` | no | Recurring events only: `start` of the single occurrence to delete (from `list_events`). |
+
+**Recurring events** (`recurring: true`): without `occurrence` the call is rejected, and Claude asks you whether to delete only that occurrence. With `occurrence` exactly that one occurrence is deleted; it needs full Calendars access (see [7. Allow calendar access](#7-allow-calendar-access)). A whole series can only be deleted in Calendar.app.
 
 **Returns:** the deleted event as it was before deletion:
 
@@ -365,7 +383,10 @@ Every tool calls the function `jxa()`. It builds a script from three parts and r
    * `dayAfter()` returns the following day (for all-day events).
    * `findCal()` looks up a calendar by name.
    * `findEvent()` looks up an event by `uid` across all calendars.
-   * `describe()` builds the event object.
+   * `toEvent()` builds the event object; `describe()` fills it from a Calendar.app event.
+   * `ekEvents()` reads the events of a range through EventKit (Apple's calendar framework, via the JXA ObjC bridge) for `list_events`. EventKit expands recurring events into single occurrences.
+   * `ekDeleteOccurrence()` deletes one occurrence of a recurring event through EventKit for `delete_event`.
+   * `calEvents()` is the fallback without Calendars access: Calendar.app's `whose` filter.
    * `setRange()` sets a new start and end for `update_event` (keeps the duration if only `start` is given).
 2. **Parameters:** the values from Claude, written as JSON into the constant `P`, e.g. `const P = {"title":"Dentist", ...};`
 3. **Body:** the part specific to each tool.
@@ -390,7 +411,7 @@ The benefit: a title like `Meeting "Project" ");` cannot break the script or inj
 
 * **macOS and Claude Desktop only.** The mobile app and Claude on the web do not see local MCP servers.
 * **The Mac must be running.** Calendar.app is controlled via Automation. If the Mac is off, there is no access.
-* **Recurring events:** Recurring events appear only as the series original, not as individual occurrences. A weekly event that started a year ago may therefore not show up in the current range at all.
+* **Recurring events:** A single occurrence can be deleted but not changed; a whole series can be renamed but neither moved nor deleted (see [The event object](#the-event-object)).
 * **Time zones:** The Mac's local system time is used. Time zones cannot be specified.
 * **Alerts:** If setting the alert fails, the event exists without an alert; the result then carries a `warning` field.
 * **Speed:** AppleScript and JXA can be slow with many events. Keep ranges small, e.g. one week instead of a month. Each call has the limits from [How It Works](#how-it-works).
@@ -414,7 +435,11 @@ The benefit: a title like `Meeting "Project" ");` cannot break the script or inj
 | "Range too long: at most 31 days per call" | `list_events` was asked for more than 31 days | Split the query into several ranges. |
 | "Input validation error: …" | A date not in the format `YYYY-MM-DD` / `YYYY-MM-DDTHH:MM` or an impossible date, a parameter the tool does not know, or a value out of range | Rephrase the request; see [Date Rules](#date-rules) and the tool's parameter table. |
 | "osascript was stopped (…)", "osascript failed with exit code …" or "spawn osascript ENOENT" | `osascript` was ended from outside, failed without a message, or is missing (not macOS) | Try again; if it repeats, run Calendar.app once by hand and check the Automation permission. |
-| Recurring event missing from the list | Only the series original is found, not each occurrence | Known limitation. Check in Calendar.app. |
+| Recurring event missing from the list, result carries `warning` | No full Calendars access | See [7. Allow calendar access](#7-allow-calendar-access). |
+| "Recurring event: ask the user whether to delete only one occurrence, …" | `delete_event` without `occurrence` on an event with `recurring: true` | Confirm the single occurrence; delete a whole series in Calendar.app. |
+| "Occurrence not found: …" or "Deleting one occurrence needs full Calendars access …" | `occurrence` does not match the occurrence's `start`, or no Calendars access | Use `start` from a fresh `list_events`; see [7. Allow calendar access](#7-allow-calendar-access). |
+| "Not a recurring event: delete it without occurrence." or "Calendar refused to delete the occurrence." | `occurrence` passed for a single event, or Calendar.app blocked the deletion (e.g. read-only calendar) | Delete without `occurrence`; check `writable` with `list_calendars`. |
+| "Recurring event: start/end would move the whole series. …" | `update_event` with `start`/`end` on an event with `recurring: true` | Change the time in Calendar.app; title, location and notes can still be changed. |
 | Result of `create_event` carries `warning: "Alarm not set: …"` | Calendar.app refused the alert | Set the alert by hand in Calendar.app. |
 | Problems that only occur with Bun | Bun behaves differently from Node in some respect | Switch `command` to Node in the configuration (see [Alternative: Node instead of Bun](#alternative-node-instead-of-bun)). The code does not change. |
 
@@ -428,5 +453,5 @@ The benefit: a title like `Meeting "Project" ");` cannot break the script or inj
 
 Ideas without commitment:
 
-* **Swift and EventKit:** Rebuilding on Apple's calendar API EventKit could handle recurring events and alerts more reliably than JXA.
+* **Swift and EventKit:** Rebuilding fully on EventKit (reading already uses it) could change single occurrences of a series and set alerts more reliably than JXA.
 * **Mobile use:** From a phone this would only work through a hosted remote MCP server (e.g. via CalDAV with OAuth sign-in) or through a bridge such as Google Calendar. That is not part of this project.

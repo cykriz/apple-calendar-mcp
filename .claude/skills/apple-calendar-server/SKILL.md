@@ -12,7 +12,8 @@ MCP client ──stdio──▶ McpServer (index.mjs)
                         └─ tool handler = wrap(fn)          JSON text result | isError; passes extra.signal
                              └─ jxa(body, params, signal)   HELPERS + `const P = <JSON>` + body; osascriptError on failure
                                   └─ execFile osascript -l JavaScript -e <script>  (limits: `jxa` options)
-                                       └─ Calendar.app (Automation permission)
+                                       ├─ Calendar.app (Automation permission)
+                                       └─ EventKit via ObjC bridge (Calendars permission; list_events read path)
 ```
 
 Data model: the event object returned by every event tool is defined in `README.md § Tools Reference` (subsection
@@ -24,7 +25,7 @@ Data model: the event object returned by every event tool is defined in `README.
 
 | Module | Responsibility |
 |---|---|
-| `index.mjs › HELPERS` (`parse`, `dayAfter`, `fmt`, `findCal`, `findEvent`, `describe`, `setRange`) | JXA prelude shared by all tool bodies; per-helper purpose in `README.md § How It Works` |
+| `index.mjs › HELPERS` (`parse`, `dayAfter`, `fmt`, `findCal`, `findEvent`, `toEvent`, `describe`, `ekAccess`, `ekToEvent`, `ekEvents`, `ekDeleteOccurrence`, `calEvents`, `setRange`) | JXA prelude shared by all tool bodies; per-helper purpose in `README.md § How It Works` |
 | `index.mjs › jxa` | builds and runs a script, parses its JSON stdout |
 | `index.mjs › osascriptError` | maps an `execFile` failure (maxBuffer, timeout, signal, exit code) to a short text without the script |
 | `index.mjs › wrap` | handler adapter: result → text content, error → `isError`; hands the request's `AbortSignal` to the tool |

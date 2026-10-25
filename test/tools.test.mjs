@@ -12,7 +12,8 @@ case "$STUB_MODE" in
   silent) exit 1 ;;
   flood) yes | head -c 11000000 ;;
   kill) kill -KILL $$ ;;
-  events) echo '[{"uid":"a"},{"uid":"b"},{"uid":"c"}]' ;;
+  events) echo '{"events":[{"uid":"a"},{"uid":"b"},{"uid":"c"}]}' ;;
+  fallback) echo '{"events":[{"uid":"a"},{"uid":"b"}],"warning":"W"}' ;;
   sleep) echo $$ > "$STUB_PID_FILE"; exec sleep 30 ;;
 esac
 `;
@@ -47,6 +48,11 @@ const text = (result) => result.content[0].text;
 describe("input validation", () => {
   test("rejects a date in another format", async () => {
     const r = await call("create_event", { title: "t", calendar: "c", start: "8.11.2026" });
+    expect(r.isError).toBe(true);
+    expect(text(r)).toContain("Expected YYYY-MM-DD or YYYY-MM-DDTHH:MM");
+  });
+  test("rejects an occurrence in another format", async () => {
+    const r = await call("delete_event", { uid: "u", occurrence: "26.10.2026" });
     expect(r.isError).toBe(true);
     expect(text(r)).toContain("Expected YYYY-MM-DD or YYYY-MM-DDTHH:MM");
   });
@@ -98,6 +104,16 @@ test("list_events truncates to limit with a note", async () => {
     events: [{ uid: "a" }, { uid: "b" }],
     truncated: true,
     note: "Showing the first 2 of 3 events. Narrow the range, pass calendar or raise limit (max 500).",
+  });
+});
+
+test("list_events keeps the fallback warning next to the truncation note", async () => {
+  const r = await call("list_events", { start: "2026-11-08", end: "2026-11-09", limit: 1 }, "fallback");
+  expect(JSON.parse(text(r))).toEqual({
+    events: [{ uid: "a" }],
+    truncated: true,
+    note: "Showing the first 1 of 2 events. Narrow the range, pass calendar or raise limit (max 500).",
+    warning: "W",
   });
 });
 
