@@ -1,0 +1,3 @@
+#!/bin/sh
+# Runs all deterministic gates before a commit. Activated by `bun install` (prepare script).
+exec bun run check

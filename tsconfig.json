@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strict": true,
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "target": "es2022",
+    "types": ["bun"],
+    "skipLibCheck": true
+  },
+  "include": ["index.mjs", "test/**/*.mjs", "scripts/**/*.mjs", ".claude/hooks/**/*.mjs"]
+}

@@ -1,0 +1,24 @@
+{
+  "name": "apple-calendar-mcp",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "index.mjs",
+  "scripts": {
+    "prepare": "git config core.hooksPath scripts/git-hooks",
+    "lint": "biome check .",
+    "format": "biome check --write .",
+    "typecheck": "tsc -p .",
+    "test": "bun test ./test ./.claude/hooks",
+    "check:consistency": "bun scripts/check-consistency.mjs",
+    "check": "bun run lint && bun run typecheck && bun run test && bun run check:consistency"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.3",
+    "@types/bun": "^1.4.4",
+    "typescript": "^7.0.2"
+  }
+}
