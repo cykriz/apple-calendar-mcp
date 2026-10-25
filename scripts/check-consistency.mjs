@@ -103,11 +103,14 @@ for (const file of code) {
 // 4. Hard rules that a grep can decide.
 if (/process\.stdout/.test(server)) problems.push("index.mjs: writes to process.stdout (stdio transport)");
 const GERMAN = /[äöüÄÖÜß]|\b(?:und|nicht|oder|wird|Termin|Kalender)\b/;
+// R10; `<…>` marks a placeholder.
+const HOME_PATH = /\/(?:Users|home)\/(?!<)[\w.-]+/;
 for (const file of files.filter((f) => f !== SELF && /\.(?:md|mjs|json|sh)$|^scripts\/git-hooks\//.test(f))) {
   read(file)
     .split("\n")
     .forEach((line, i) => {
       if (GERMAN.test(line)) problems.push(`${file}:${i + 1}: non-English text`);
+      if (HOME_PATH.test(line)) problems.push(`${file}:${i + 1}: non-generic home path`);
     });
 }
 

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { decide } from "./plan-gate.mjs";
 
-const PLAN = "/Users/u/.claude/plans/p.md";
+const PLAN = "/path/to/.claude/plans/p.md";
 const ORIGINAL = "Do the thing";
 
 const human = (text = ORIGINAL) => ({ type: "user", origin: { kind: "human" }, message: { content: text } });

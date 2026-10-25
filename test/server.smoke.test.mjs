@@ -1,5 +1,5 @@
 // Smoke test: starts the real server over stdio and lists its tools. Never calls a tool, so osascript and
-// Calendar.app are not touched.
+// EventKit are not touched.
 import { expect, test } from "bun:test";
 import pkg from "../package.json" with { type: "json" };
 import { connect } from "./helpers.mjs";

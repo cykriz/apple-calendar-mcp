@@ -1,6 +1,6 @@
 ---
 name: apple-calendar-server
-description: Architecture, module inventory and conventions of the apple-calendar MCP server (index.mjs, JXA via osascript). Load before changing or reviewing index.mjs, adding a tool, or touching the JXA helpers. Not for review rules (.claude/review/checks.md) or commands and hard rules (CLAUDE.md).
+description: Architecture, module inventory and conventions of the apple-calendar MCP server (index.mjs, EventKit via JXA/osascript). Load before changing or reviewing index.mjs, adding a tool, or touching the JXA helpers. Not for review rules (.claude/review/checks.md) or commands and hard rules (CLAUDE.md).
 ---
 
 # apple-calendar-server
@@ -12,8 +12,7 @@ MCP client ──stdio──▶ McpServer (index.mjs)
                         └─ tool handler = wrap(fn)          JSON text result | isError; passes extra.signal
                              └─ jxa(body, params, signal)   HELPERS + `const P = <JSON>` + body; osascriptError on failure
                                   └─ execFile osascript -l JavaScript -e <script>  (limits: `jxa` options)
-                                       ├─ Calendar.app (Automation permission)
-                                       └─ EventKit via ObjC bridge (Calendars permission; list_events read path)
+                                       └─ EventKit via ObjC bridge (full Calendars access; all five tools)
 ```
 
 Data model: the event object returned by every event tool is defined in `README.md § Tools Reference` (subsection
@@ -25,7 +24,7 @@ Data model: the event object returned by every event tool is defined in `README.
 
 | Module | Responsibility |
 |---|---|
-| `index.mjs › HELPERS` (`parse`, `dayAfter`, `fmt`, `findCal`, `findEvent`, `toEvent`, `describe`, `ekAccess`, `ekToEvent`, `ekEvents`, `ekDeleteOccurrence`, `calEvents`, `setRange`) | JXA prelude shared by all tool bodies; per-helper purpose in `README.md § How It Works` |
+| `index.mjs › HELPERS` (`parse`, `dayAfter`, `fmt`, `toEvent`, `nsDate`, `jsDate`, `bool`, `ekToEvent`, `ekAccess`, `ekStore`, `ekCals`, `findCal`, `findEvent`, `ekCommit`, `ekSave`, `ekRemove`, `ekEvents`, `ekDeleteOccurrence`, `setRange`, `calDays`, `updateSpan`) | JXA prelude shared by all tool bodies; purpose of the main helpers in `README.md § How It Works` |
 | `index.mjs › jxa` | builds and runs a script, parses its JSON stdout |
 | `index.mjs › osascriptError` | maps an `execFile` failure (maxBuffer, timeout, signal, exit code) to a short text without the script |
 | `index.mjs › wrap` | handler adapter: result → text content, error → `isError`; hands the request's `AbortSignal` to the tool |
@@ -36,14 +35,15 @@ Data model: the event object returned by every event tool is defined in `README.
 | `scripts/check-consistency.mjs` | mechanical review rules |
 | `test/helpers.mjs › connect` | starts the server over stdio for tests, optionally with extra env |
 | `test/server.smoke.test.mjs` | server starts, lists tools with annotations, reports the `package.json` version |
-| `test/tools.test.mjs` | input rejections, `osascript` error mapping, truncation and cancellation against a stub `osascript` |
+| `test/tools.test.mjs` | input rejections, `osascript` error mapping incl. the no-access text, `query` filter, truncation and cancellation against a stub `osascript` |
 | `scripts/git-hooks/pre-commit` | runs `bun run check` before each commit |
 
 <!-- load-bearing -->
 ## Conventions
 
 - A tool = one `registerTool` call whose handler is `wrap((p, signal) => jxa(\`…body…\`, p, signal))`; the body reads inputs only from `P` and returns plain JSON.
-- Checks and post-processing that need no Calendar.app (e.g. the `list_events` range cap and `limit`) run in Node around `jxa`, so tests can cover them.
+- Checks and post-processing that need no osascript/EventKit (e.g. the `list_events` range cap, `query` and `limit`) run in Node around `jxa`, so tests can cover them.
 - Shared JXA logic goes into `HELPERS`, not into a tool body.
 - JXA errors are thrown with an English message; `wrap` turns them into `isError`.
-- Event-returning tools return `describe(...)` output so all tools share one event shape.
+- Every tool body opens the store with `ekStore()` (single access check) and writes only through `ekSave`/`ekRemove`.
+- Event-returning tools return `ekToEvent(...)` output so all tools share one event shape.

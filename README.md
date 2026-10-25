@@ -1,6 +1,6 @@
 # apple-calendar-mcp
 
-A small, local MCP server for macOS. It lets Claude Desktop read your Apple Calendar (Calendar.app) and create, update and delete events.
+A small, local MCP server for macOS. It lets Claude Desktop read your Apple Calendar and create, update and delete events. It talks to the macOS calendar store through EventKit, Apple's calendar framework; Calendar.app itself is not controlled.
 
 MCP stands for Model Context Protocol. It is a standard through which Claude can use additional tools on your computer. This server provides five such tools.
 
@@ -19,22 +19,22 @@ MCP stands for Model Context Protocol. It is a standard through which Claude can
 
 ## Status and Warning
 
-> **Warning: the calendar part is untested.**
+> **Warning: test with an unimportant calendar first.**
 >
-> * Tested only: the server starts and reports its tools correctly, and the tools reject wrong input, map `osascript` errors and stop `osascript` on cancellation (against a stand-in `osascript`, not Calendar.app). This is checked automatically with Bun on macOS (`bun run test`); the start was checked once with Node on Linux.
-> * **Not** tested: the part that drives Calendar.app. It has never run against a real calendar.
+> * Tested automatically: the server starts and reports its tools correctly, and the tools reject wrong input, filter by `query`, map `osascript` errors and stop `osascript` on cancellation (against a stand-in `osascript`, not EventKit). This runs with Bun on macOS (`bun run test`); the start was checked once with Node on Linux.
+> * The calendar part (EventKit) is tested only by hand, with the checklist below.
 >
-> So test with an unimportant calendar first. Ideally create a separate calendar "MCP Test".
+> Ideally create a separate calendar "MCP Test".
 
 ### Checklist for the first test run
 
 Work through the items in order in a new chat in Claude Desktop. After each step, check in Calendar.app that the result is correct.
 
 - [ ] The server shows up in Claude Desktop under "Local MCP servers" as "Running".
-- [ ] macOS asks for the Automation permission, and you granted it.
 - [ ] macOS asks for Calendars access, and you granted full access.
 - [ ] "List my calendars" returns all calendars with name and `writable`.
 - [ ] "What events do I have tomorrow?" returns the right events with the right times.
+- [ ] "Which events with 'dentist' in the title do I have in the next three months?" returns only matching events, quickly.
 - [ ] Create a timed event in the test calendar. Does it appear at the right time?
 - [ ] Create an event without an end time. Does it last exactly one hour?
 - [ ] Create an event with an alert (e.g. 15 minutes before). Is the alert set in Calendar.app?
@@ -43,7 +43,7 @@ Work through the items in order in a new chat in Claude Desktop. After each step
 - [ ] Move the start time of a test event. Does the duration stay the same?
 - [ ] Delete a test event. Is it gone in Calendar.app?
 - [ ] Deliberately use a wrong calendar name. Do you get the message "Calendar not found"?
-- [ ] Ask for a day on which a weekly event that started months ago recurs. Does it appear with `recurring: true` and without a `warning`?
+- [ ] Ask for a day on which a weekly event that started months ago recurs. Does it appear with `recurring: true`?
 - [ ] Ask for a range with an all-day event. Is its `end` the day after the last day, 00:00?
 - [ ] Ask Claude to move a recurring event. Do you get the error "Recurring event: start/end would move the whole series"?
 - [ ] Ask Claude to delete one occurrence of a recurring test event. Does it ask first, and is only that occurrence gone in Calendar.app?
@@ -51,7 +51,8 @@ Work through the items in order in a new chat in Claude Desktop. After each step
 <!-- load-bearing -->
 ## Requirements
 
-* A Mac with macOS and Calendar.app.
+* A Mac with macOS. The calendars must be visible in Calendar.app (iCloud, Exchange, subscriptions); the server reads the same store through EventKit.
+* Full Calendars access for the app that starts the server (see [7. Allow calendar access](#7-allow-calendar-access)).
 * Claude Desktop (the desktop app, not the web version and not the mobile app).
 * [Bun](https://bun.sh) as the runtime. Bun runs JavaScript files, similar to Node.
 * Internet only once, to get the code and run `bun install`. After that everything runs locally.
@@ -103,6 +104,8 @@ cd /path/to/apple-calendar
 bun install
 ```
 
+`/path/to/apple-calendar` stands for the project folder (the one that contains `index.mjs`); `pwd` inside it prints the full path.
+
 Afterwards there is a `node_modules` directory in the folder.
 
 ### 3. Trial run
@@ -135,11 +138,11 @@ If not: click "Show logs" and see the [Troubleshooting](#troubleshooting) sectio
 
 ### 7. Allow calendar access
 
-On first access to the calendar, macOS asks whether the app may control Calendar.app. Click "Allow".
+On first access, macOS asks whether Claude Desktop may access your **Calendars**. Grant **full access**, not "Add Events Only".
 
-If you declined by mistake, you can change it later: System Settings, then "Privacy & Security", then "Automation". Turn on the "Calendar" switch for the matching entry.
+Every tool needs full access. Without it, each tool returns the error "No full Calendars access. …". Change it under System Settings, then "Privacy & Security", then "Calendars": set the app that starts the server (Claude Desktop) to full access, then quit it with `Cmd + Q` and start it again.
 
-`list_events` also asks for **Calendars** access. Grant full access, not "Add Events Only" (effect without it: see [list_events](#list_events)). Change it under System Settings, then "Privacy & Security", then "Calendars".
+No Automation permission for Calendar.app is needed.
 
 ### 8. Test
 
@@ -177,6 +180,7 @@ This is the whole file if there are no other servers yet:
 Important notes:
 
 * **Full path to bun.** Claude Desktop does not know your terminal environment. A plain `"command": "bun"` is therefore often not found.
+* **Full path to index.mjs.** Replace `/path/to/apple-calendar` with the project folder from step 2.
 * **Comma between entries.** If there are already other servers under `"mcpServers"`, the entries must be separated by a comma.
 * **Straight quotes.** Use only `"`, no typographic quotes such as „ or ". These easily appear when copying from word processors.
 * **Do not change existing entries.**
@@ -213,9 +217,9 @@ These apply to all tools.
 | Date only | `YYYY-MM-DD` means midnight (00:00) on that day. |
 | `list_events` | `end` is **exclusive**. The range ends just before `end`. For "only November 8" use `start: 2026-11-08`, `end: 2026-11-09`. |
 | `create_event` and `update_event` for all-day events | `end` is the **last day, inclusive**. An event from Monday to Tuesday gets Tuesday as `end`. |
-| Output | Times are always returned as `YYYY-MM-DDTHH:MM`. For all-day events, `end` holds the day **after** the last day, 00:00 (that is how Calendar.app stores it internally). |
+| Output | Times are always returned as `YYYY-MM-DDTHH:MM`. For all-day events, `end` holds the day **after** the last day, 00:00 (EventKit stores 23:59:59 of the last day; the server turns that into the following midnight). |
 
-Values in another format and impossible dates such as `2026-02-30` are rejected before Calendar.app is called ("Input validation error").
+Values in another format and impossible dates such as `2026-02-30` are rejected before the calendar is accessed ("Input validation error").
 
 ### The event object
 
@@ -252,7 +256,7 @@ Example:
 
 ### list_calendars
 
-**Purpose:** Lists all calendars in Calendar.app. Should be called before `create_event` to know the exact calendar name.
+**Purpose:** Lists all calendars (the same ones Calendar.app shows). Should be called before `create_event` to know the exact calendar name.
 
 **Parameters:** none.
 
@@ -278,23 +282,24 @@ Example:
 | `start` | yes | Start of the range. |
 | `end` | yes | End of the range, **exclusive**. |
 | `calendar` | no | Search only this calendar. Without it: all calendars. |
+| `query` | no | Keep only events whose title contains this text (case-insensitive), e.g. `dentist`. At least one character. |
 | `limit` | no | Maximum number of events returned, 1 to 500. Default: 100. |
 
-The range may span at most 31 days. A longer range returns the error "Range too long: at most 31 days per call. Split the query."
+The range may span at most 366 days. A longer range returns the error "Range too long: at most 366 days per call. Split the query."
 
-**Returns:** an object with the event objects sorted by start (`events`) and `truncated`. If more events exist than `limit`, only the first ones are returned, `truncated` is `true` and `note` says how many there were:
+**Returns:** an object with the event objects sorted by start (`events`) and `truncated`. If more events (after `query`) exist than `limit`, only the first ones are returned, `truncated` is `true` and `note` says how many there were:
 
 ```json
 {
   "events": [{ "uid": "...", "title": "Dentist", "...": "..." }],
   "truncated": true,
-  "note": "Showing the first 100 of 140 events. Narrow the range, pass calendar or raise limit (max 500)."
+  "note": "Showing the first 100 of 140 events. Narrow the range, pass calendar or query, or raise limit (max 500)."
 }
 ```
 
-Without full Calendars access (see [7. Allow calendar access](#7-allow-calendar-access)) the result also carries `warning`: "Recurring events appear only as the series original. Grant full Calendars access in System Settings › Privacy & Security › Calendars." Recurring events then appear only at the date of the series original.
-
-**Example:** "What's in my Work calendar next week?"
+**Examples:**
+* "What's in my Work calendar next week?"
+* "When is my next dentist appointment this year?" (uses `query`)
 
 ### create_event
 
@@ -337,7 +342,7 @@ Without full Calendars access (see [7. Allow calendar access](#7-allow-calendar-
 * Only `end` given: only the end changes.
 * Both given: both are set.
 
-**Recurring events** (`recurring: true`): `title`, `location` and `notes` change the whole series. `start` and `end` are rejected with "Recurring event: start/end would move the whole series. Change the time in Calendar.app."
+**Recurring events** (`recurring: true`): `title`, `location` and `notes` change the whole series. `start` and `end` are rejected with "Recurring event: start/end would move the whole series. Change the time in Calendar.app." If the `uid` only resolves to a single changed occurrence instead of the series, the change is rejected with "Recurring event: cannot address the whole series. Change it in Calendar.app."
 
 **Not changeable** with this tool: calendar, all-day yes or no, alerts.
 
@@ -354,7 +359,7 @@ Without full Calendars access (see [7. Allow calendar access](#7-allow-calendar-
 | `uid` | yes | Identifier of the event (from `list_events`). |
 | `occurrence` | no | Recurring events only: `start` of the single occurrence to delete (from `list_events`). |
 
-**Recurring events** (`recurring: true`): without `occurrence` the call is rejected, and Claude asks you whether to delete only that occurrence. With `occurrence` exactly that one occurrence is deleted; it needs full Calendars access (see [7. Allow calendar access](#7-allow-calendar-access)). A whole series can only be deleted in Calendar.app.
+**Recurring events** (`recurring: true`): without `occurrence` the call is rejected, and Claude asks you whether to delete only that occurrence. With `occurrence` exactly that one occurrence is deleted. A whole series can only be deleted in Calendar.app.
 
 **Returns:** the deleted event as it was before deletion:
 
@@ -373,7 +378,7 @@ Claude Desktop starts the server as a separate process. The two talk over stdio.
 
 ### 2. Each tool runs a JXA script
 
-JXA means "JavaScript for Automation". It lets you control Mac apps such as Calendar.app by script.
+JXA means "JavaScript for Automation". Through its ObjC bridge, a JXA script can call macOS frameworks such as EventKit, Apple's calendar framework.
 
 Every tool calls the function `jxa()`. It builds a script from three parts and runs it with `osascript -l JavaScript -e <script>`:
 
@@ -381,12 +386,13 @@ Every tool calls the function `jxa()`. It builds a script from three parts and r
    * `parse()` reads a date (`YYYY-MM-DD` becomes local midnight).
    * `fmt()` outputs a date as `YYYY-MM-DDTHH:MM`.
    * `dayAfter()` returns the following day (for all-day events).
-   * `findCal()` looks up a calendar by name.
-   * `findEvent()` looks up an event by `uid` across all calendars.
-   * `toEvent()` builds the event object; `describe()` fills it from a Calendar.app event.
-   * `ekEvents()` reads the events of a range through EventKit (Apple's calendar framework, via the JXA ObjC bridge) for `list_events`. EventKit expands recurring events into single occurrences.
-   * `ekDeleteOccurrence()` deletes one occurrence of a recurring event through EventKit for `delete_event`.
-   * `calEvents()` is the fallback without Calendars access: Calendar.app's `whose` filter.
+   * `ekStore()` opens the EventKit store and checks for full Calendars access; without it the tool fails with "No full Calendars access. …".
+   * `findCal()` looks up a calendar by name (first match).
+   * `findEvent()` looks up an event directly by `uid` (`calendarItemsWithExternalIdentifier`), without searching the calendars one by one; a series resolves to its first occurrence.
+   * `toEvent()` builds the event object; `ekToEvent()` fills it from an EventKit event.
+   * `ekEvents()` reads the events of a range for `list_events`. EventKit expands recurring events into single occurrences.
+   * `ekSave()` and `ekRemove()` write a change and turn a refusal into the error "Calendar refused the change: …".
+   * `ekDeleteOccurrence()` deletes one occurrence of a recurring event for `delete_event`.
    * `setRange()` sets a new start and end for `update_event` (keeps the duration if only `start` is given).
 2. **Parameters:** the values from Claude, written as JSON into the constant `P`, e.g. `const P = {"title":"Dentist", ...};`
 3. **Body:** the part specific to each tool.
@@ -410,15 +416,16 @@ The benefit: a title like `Meeting "Project" ");` cannot break the script or inj
 ## Known Limitations
 
 * **macOS and Claude Desktop only.** The mobile app and Claude on the web do not see local MCP servers.
-* **The Mac must be running.** Calendar.app is controlled via Automation. If the Mac is off, there is no access.
+* **The Mac must be running.** The server reads the Mac's local calendar store. If the Mac is off, there is no access.
 * **Recurring events:** A single occurrence can be deleted but not changed; a whole series can be renamed but neither moved nor deleted (see [The event object](#the-event-object)).
 * **Time zones:** The Mac's local system time is used. Time zones cannot be specified.
 * **Alerts:** If setting the alert fails, the event exists without an alert; the result then carries a `warning` field.
-* **Speed:** AppleScript and JXA can be slow with many events. Keep ranges small, e.g. one week instead of a month. Each call has the limits from [How It Works](#how-it-works).
+* **Speed:** Measured on a Mac with 14 calendars: every tool call took under 0.4 s, a full year across all calendars included (310 events, 120 KB). Very long ranges with many events can still hit `limit` or the limits from [How It Works](#how-it-works); then pass `calendar` or `query`.
 * **Deletion is permanent.** `delete_event` deletes without a trash.
 * **Duplicate calendar names:** If two calendars have the same name (e.g. "Calendar" in iCloud and locally), the first one is always used.
 * **update_event** can neither change the calendar nor make an event all-day (or the reverse) nor change alerts.
-* **Untested JXA quirks:** queries with `whose` (filters in JXA) and whether an event can still be addressed correctly after `push` (creation) have not been checked on a real Mac.
+* **System texts:** the reason in "Calendar refused the change: …" comes from macOS and is in the system language.
+* **Same event in several calendars:** if an invitation exists in two accounts with the same `uid`, the tools act on the first one EventKit returns.
 
 <!-- load-bearing -->
 ## Troubleshooting
@@ -428,24 +435,25 @@ The benefit: a title like `Meeting "Project" ");` cannot break the script or inj
 | Server is not "Running" in Claude Desktop | Wrong path to `bun` or to `index.mjs` | Check the paths with `which bun` and `ls /path/to/apple-calendar/index.mjs`. Always use full paths. |
 | Server is not "Running" | Error in the JSON file (missing comma, typographic quotes) | Check `claude_desktop_config.json`. Commas between entries, only straight `"`. |
 | Server is not "Running", log reports missing packages | `bun install` forgotten | Run `bun install` in the project folder, then restart Claude Desktop with `Cmd + Q`. |
-| Error with the number `-1743` | The Automation permission for Calendar.app is missing or was declined | System Settings, "Privacy & Security", "Automation": turn on access to "Calendar". Then restart Claude Desktop. |
+| "No full Calendars access. …" | Calendars access is missing, declined or only "Add Events Only" | See [7. Allow calendar access](#7-allow-calendar-access): full access for Claude Desktop, then restart it with `Cmd + Q`. |
 | "Calendar not found: …" | The name does not match exactly (case, spaces) | First run "List my calendars" and use the exact name. |
 | "Event not found: …" | The `uid` is wrong or the event was already deleted | Find the event again with `list_events` and use the new `uid`. |
 | Very slow, or "osascript timed out after 60 s" / "osascript output exceeded 10 MB" | Range too large or too many calendars (limits: see [How It Works](#how-it-works)) | Shrink the range, query only one calendar (pass `calendar`). |
-| "Range too long: at most 31 days per call" | `list_events` was asked for more than 31 days | Split the query into several ranges. |
+| "Range too long: at most 366 days per call" | `list_events` was asked for more than 366 days | Split the query into several ranges. |
 | "Input validation error: …" | A date not in the format `YYYY-MM-DD` / `YYYY-MM-DDTHH:MM` or an impossible date, a parameter the tool does not know, or a value out of range | Rephrase the request; see [Date Rules](#date-rules) and the tool's parameter table. |
-| "osascript was stopped (…)", "osascript failed with exit code …" or "spawn osascript ENOENT" | `osascript` was ended from outside, failed without a message, or is missing (not macOS) | Try again; if it repeats, run Calendar.app once by hand and check the Automation permission. |
-| Recurring event missing from the list, result carries `warning` | No full Calendars access | See [7. Allow calendar access](#7-allow-calendar-access). |
+| "osascript was stopped (…)", "osascript failed with exit code …" or "spawn osascript ENOENT" | `osascript` was ended from outside, failed without a message, or is missing (not macOS) | Try again; if it repeats, check the Calendars access (see [7. Allow calendar access](#7-allow-calendar-access)). |
 | "Recurring event: ask the user whether to delete only one occurrence, …" | `delete_event` without `occurrence` on an event with `recurring: true` | Confirm the single occurrence; delete a whole series in Calendar.app. |
-| "Occurrence not found: …" or "Deleting one occurrence needs full Calendars access …" | `occurrence` does not match the occurrence's `start`, or no Calendars access | Use `start` from a fresh `list_events`; see [7. Allow calendar access](#7-allow-calendar-access). |
-| "Not a recurring event: delete it without occurrence." or "Calendar refused to delete the occurrence." | `occurrence` passed for a single event, or Calendar.app blocked the deletion (e.g. read-only calendar) | Delete without `occurrence`; check `writable` with `list_calendars`. |
+| "Occurrence not found: …" | `occurrence` does not match the occurrence's `start` | Use `start` from a fresh `list_events`. |
+| "Not a recurring event: delete it without occurrence." | `occurrence` passed for a single event | Delete without `occurrence`. |
+| "Calendar refused the change: …" | EventKit rejected the save or deletion, e.g. read-only calendar or end before start; the reason follows in the system language | Check `writable` with `list_calendars` and the dates; see [Date Rules](#date-rules). |
 | "Recurring event: start/end would move the whole series. …" | `update_event` with `start`/`end` on an event with `recurring: true` | Change the time in Calendar.app; title, location and notes can still be changed. |
-| Result of `create_event` carries `warning: "Alarm not set: …"` | Calendar.app refused the alert | Set the alert by hand in Calendar.app. |
+| "Recurring event: cannot address the whole series. …" | The `uid` resolved to a single changed occurrence, not to the series | Change the series in Calendar.app. |
+| Result of `create_event` carries `warning: "Alarm not set: …"` | EventKit refused the alert | Set the alert by hand in Calendar.app. |
 | Problems that only occur with Bun | Bun behaves differently from Node in some respect | Switch `command` to Node in the configuration (see [Alternative: Node instead of Bun](#alternative-node-instead-of-bun)). The code does not change. |
 
 ## Security
 
-* The server runs locally with your user rights. It has **full access to all calendars** in Calendar.app: read, create, update, delete.
+* The server runs locally with your user rights. Through EventKit it has **full access to all calendars** of the Mac: read, create, update, delete.
 * **Calendar data is sent to Claude.** Everything a tool returns (titles, locations, notes) ends up in the chat. For calendars with company data, follow your IT guidelines.
 * **No credentials** are needed. The server makes **no network access** and opens **no port**.
 
@@ -453,5 +461,5 @@ The benefit: a title like `Meeting "Project" ");` cannot break the script or inj
 
 Ideas without commitment:
 
-* **Swift and EventKit:** Rebuilding fully on EventKit (reading already uses it) could change single occurrences of a series and set alerts more reliably than JXA.
+* **Single occurrences and series:** EventKit could also change a single occurrence (`EKSpanThisEvent`), move or delete a whole series, and create recurring events. A Swift helper instead of JXA would make that code typed and testable.
 * **Mobile use:** From a phone this would only work through a hosted remote MCP server (e.g. via CalDAV with OAuth sign-in) or through a bridge such as Google Calendar. That is not part of this project.

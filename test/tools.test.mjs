@@ -1,4 +1,4 @@
-// Tool calls without Calendar.app: input rejections fail before osascript runs; everything else runs against a stub
+// Tool calls without EventKit: input rejections fail before osascript runs; everything else runs against a stub
 // `osascript` placed first on PATH, whose behaviour is chosen by STUB_MODE.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -13,7 +13,8 @@ case "$STUB_MODE" in
   flood) yes | head -c 11000000 ;;
   kill) kill -KILL $$ ;;
   events) echo '{"events":[{"uid":"a"},{"uid":"b"},{"uid":"c"}]}' ;;
-  fallback) echo '{"events":[{"uid":"a"},{"uid":"b"}],"warning":"W"}' ;;
+  titled) echo '{"events":[{"uid":"a","title":"Team Sync"},{"uid":"b","title":"lunch"},{"uid":"c","title":"Sync review"}]}' ;;
+  noaccess) echo "execution error: Error: Error: $NO_ACCESS (-2700)" >&2; exit 1 ;;
   sleep) echo $$ > "$STUB_PID_FILE"; exec sleep 30 ;;
 esac
 `;
@@ -32,9 +33,10 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
  * @param {string} name
  * @param {Record<string, unknown>} args
  * @param {string} [mode] STUB_MODE; without it the real osascript stays on PATH
+ * @param {Record<string, string>} [env] extra env for the stub
  */
-async function call(name, args, mode) {
-  const { client } = await connect(mode ? { PATH: `${dir}:${process.env.PATH}`, STUB_MODE: mode } : undefined);
+async function call(name, args, mode, env = {}) {
+  const { client } = await connect(mode ? { PATH: `${dir}:${process.env.PATH}`, STUB_MODE: mode, ...env } : undefined);
   try {
     return /** @type {any} */ (await client.callTool({ name, arguments: args }));
   } finally {
@@ -71,11 +73,16 @@ describe("input validation", () => {
     expect(r.isError).toBe(true);
     expect(text(r)).toContain("alarmMinutes");
   });
-  test("rejects a list_events range over 31 days, accepts exactly 31 across DST", async () => {
-    const r = await call("list_events", { start: "2026-10-01", end: "2026-11-02" });
-    expect(text(r)).toBe("Range too long: at most 31 days per call. Split the query.");
-    const ok = await call("list_events", { start: "2026-10-01", end: "2026-11-01" }, "events");
+  test("rejects a list_events range over 366 days, accepts exactly 366 across DST", async () => {
+    const r = await call("list_events", { start: "2026-01-01", end: "2027-01-03" });
+    expect(text(r)).toBe("Range too long: at most 366 days per call. Split the query.");
+    const ok = await call("list_events", { start: "2026-01-01", end: "2027-01-02" }, "events");
     expect(ok.isError).toBeUndefined();
+  });
+  test("rejects an empty query", async () => {
+    const r = await call("list_events", { start: "2026-11-08", end: "2026-11-09", query: "" });
+    expect(r.isError).toBe(true);
+    expect(text(r)).toContain("Input validation error");
   });
 });
 
@@ -93,6 +100,14 @@ describe("osascript errors", () => {
     const r = await call("list_calendars", {}, "flood");
     expect(text(r)).toBe("osascript output exceeded 10 MB. Narrow the range or pass calendar.");
   });
+  test("passes the no-access message through as isError", async () => {
+    const msg =
+      'No full Calendars access. Grant it in System Settings › Privacy & Security › Calendars to the app that starts this server (full access, not "Add Events Only"), then restart that app.';
+    expect(readFileSync(join(import.meta.dir, "../index.mjs"), "utf8")).toContain(msg);
+    const r = await call("list_calendars", {}, "noaccess", { NO_ACCESS: msg });
+    expect(r.isError).toBe(true);
+    expect(text(r)).toBe(`execution error: Error: Error: ${msg} (-2700)`);
+  });
   test("maps a signal", async () => {
     expect(text(await call("list_calendars", {}, "kill"))).toBe("osascript was stopped (SIGKILL).");
   });
@@ -103,17 +118,16 @@ test("list_events truncates to limit with a note", async () => {
   expect(JSON.parse(text(r))).toEqual({
     events: [{ uid: "a" }, { uid: "b" }],
     truncated: true,
-    note: "Showing the first 2 of 3 events. Narrow the range, pass calendar or raise limit (max 500).",
+    note: "Showing the first 2 of 3 events. Narrow the range, pass calendar or query, or raise limit (max 500).",
   });
 });
 
-test("list_events keeps the fallback warning next to the truncation note", async () => {
-  const r = await call("list_events", { start: "2026-11-08", end: "2026-11-09", limit: 1 }, "fallback");
+test("list_events filters by query before truncating", async () => {
+  const r = await call("list_events", { start: "2026-11-08", end: "2026-11-09", query: "SYNC", limit: 1 }, "titled");
   expect(JSON.parse(text(r))).toEqual({
-    events: [{ uid: "a" }],
+    events: [{ uid: "a", title: "Team Sync" }],
     truncated: true,
-    note: "Showing the first 1 of 2 events. Narrow the range, pass calendar or raise limit (max 500).",
-    warning: "W",
+    note: "Showing the first 1 of 2 events. Narrow the range, pass calendar or query, or raise limit (max 500).",
   });
 });
 

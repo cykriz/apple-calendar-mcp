@@ -27,7 +27,7 @@ file only says how they apply to a plan. Every criterion has an ID; `MODE: full`
 ## Project Invariants
 
 One line per rule in `CLAUDE.md § Hard Project Rules`; each asks "does the plan keep it?".
-- I-R1 … I-R9: rule R1 … R9.
+- I-R1 … I-R10: rule R1 … R10.
 - I-T Tests: a behaviour change to a tool names how it is verified (smoke test, inspector, or the README first-test checklist).
 
 <!-- load-bearing -->

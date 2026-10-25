@@ -1,6 +1,6 @@
 # apple-calendar-mcp
 
-Local stdio MCP server (`index.mjs`) that drives macOS Calendar.app through JXA (`osascript`). User docs: `README.md`.
+Local stdio MCP server (`index.mjs`) that reads and writes the macOS calendar store through EventKit (JXA ObjC bridge, `osascript`). User docs: `README.md`.
 Domain knowledge (architecture, module inventory, conventions): skill `.claude/skills/apple-calendar-server/SKILL.md`.
 
 <!-- load-bearing -->
@@ -13,11 +13,11 @@ Domain knowledge (architecture, module inventory, conventions): skill `.claude/s
   - `bun run format`: apply Biome fixes
   - `bun run typecheck`: `tsc` strict over JS (`tsconfig.json`)
   - `bun run test`: `bun:test` over `test/` (server smoke test via SDK client) and `.claude/hooks/` (plan gate)
-  - `bun run check:consistency`: `scripts/check-consistency.mjs` (section references, frontmatter, doc sync, English-only, no stdout in the server)
+  - `bun run check:consistency`: `scripts/check-consistency.mjs` (section references, frontmatter, doc sync, English-only, home paths, no stdout in the server)
   - `bun run check`: all of the above; the pre-commit hook runs it
 - Git hooks: `bun run prepare` points git at `scripts/git-hooks`; `bun install` runs it automatically.
 - Manual MCP smoke: `npx @modelcontextprotocol/inspector --cli bun index.mjs --method tools/list` (needs Node ≥ 22.19).
-- Calendar behaviour is only testable on a real Mac with Calendar.app: README checklist "Checklist for the first test run".
+- Calendar behaviour is only testable on a real Mac with full Calendars access: README checklist "Checklist for the first test run".
 - Env vars (dev only): `PLAN_GATE_DEBUG=<file>` makes the plan gate append each hook payload to `<file>`.
 
 <!-- load-bearing -->
@@ -32,6 +32,7 @@ Domain knowledge (architecture, module inventory, conventions): skill `.claude/s
 - R7 English only: code, comments, tool descriptions, error messages, docs.
 - R8 Runtime dependencies: `@modelcontextprotocol/sdk` (v1 line) and `zod` only. Dev dependencies: `@biomejs/biome`, `typescript`, `@types/bun` only. Anything else needs the user's approval.
 - R9 Local only: no network access, no listening port, no credentials.
+- R10 Generic only: tracked files name no person and no machine-specific setup (home paths such as `/Users/<name>`, host names, accounts; credentials: R9). Use a placeholder such as `/path/to/apple-calendar` and explain it once, so no information is lost.
 
 <!-- load-bearing -->
 ## Plan Review (automatic)

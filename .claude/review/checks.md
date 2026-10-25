@@ -28,14 +28,14 @@ Measured, not estimated. Every value cites the counted lines.
 
 - B1 Does every changed code path still honour `README.md § Date Rules`?
 - B2 Are `Date` values built without UTC/local confusion (`new Date("YYYY-MM-DD")` is UTC; `parse()` exists for this)?
-- B3 Are all JXA object specifiers called (`ev.summary()`) where a value is needed, and assigned without call where a property is set?
+- B3 Are ObjC bridge values read through `ObjC.unwrap` (strings), `Number(...)` (enums) or `bool(...)` (BOOL) before JS compares or returns them?
 - B4 Can `findCal`/`findEvent` misses surface as `isError` with the not-found text?
-- B5 Does an update that moves `start` past the old `end` keep the order of assignments that avoids an invalid interval (see `update_event`)?
+- B5 Does every write go through `ekSave`/`ekRemove`, so an invalid interval or a read-only calendar fails as `isError` instead of silently?
 
 <!-- load-bearing -->
 ## Hard Project Rules
 
-- H1 Does the diff violate any rule in `CLAUDE.md § Hard Project Rules`? Each rule R1–R9 is one check.
+- H1 Does the diff violate any rule in `CLAUDE.md § Hard Project Rules`? Each rule R1–R10 is one check.
 
 <!-- load-bearing -->
 ## MCP Server Specifics
@@ -56,7 +56,7 @@ Target: `@modelcontextprotocol/sdk` v1 line (installed 1.32.x), spec 2026-07-28.
 
 - J1 Is every new value from the client passed through `P` (see `CLAUDE.md § Hard Project Rules` R1) and every helper added to `HELPERS` instead of being repeated per tool body?
 - J2 Are `execFile` timeout and `maxBuffer` overruns mapped to an actionable `isError` text (check `error.killed`/`error.signal`)? (https://nodejs.org/api/child_process.html)
-- J3 Do `whose` filters compare with JS `Date` objects and the documented operators (`_lessThan`, `_greaterThan`, `_and`)? Loops over all events instead of `whose` → performance finding.
+- J3 Do EventKit lookups use a predicate (`predicateForEventsWithStartDateEndDateCalendars`) or `calendarItemsWithExternalIdentifier` with `nsDate(...)` values? Loops over all calendars or events instead → performance finding.
 - J4 Does the JXA body return plain JSON-serialisable data (no specifiers, no `Date` objects; use `fmt()`)?
 
 <!-- load-bearing -->
@@ -69,7 +69,7 @@ Target: `@modelcontextprotocol/sdk` v1 line (installed 1.32.x), spec 2026-07-28.
 <!-- load-bearing -->
 ## Performance
 
-- P1 Does a tool iterate all calendars or all events where a `whose` filter or `calendar` parameter would narrow it?
+- P1 Does a tool iterate all calendars or all events where a predicate, a `uid` lookup or the `calendar` parameter would narrow it?
 - P2 Does a tool make more than one `osascript` round trip where one script would do?
 
 <!-- load-bearing -->
@@ -133,5 +133,5 @@ Minimum severity; a finding may be rated higher, never lower.
 - Lint, formatting, import order, cognitive complexity of JS: `bun run lint` (Biome).
 - Types: `bun run typecheck`.
 - Tool registration and clean stdout: `bun run test` (smoke test).
-- Section references, frontmatter, documented tools/scripts/env vars, English-only, `process.stdout` in the server: `bun run check:consistency`.
+- Section references, frontmatter, documented tools/scripts/env vars, English-only, home paths, `process.stdout` in the server: `bun run check:consistency`.
 - README prose style beyond correctness and duplication.
