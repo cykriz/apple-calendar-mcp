@@ -16,6 +16,7 @@ MCP stands for Model Context Protocol. It is a standard through which Claude can
 8. [Troubleshooting](#troubleshooting)
 9. [Security](#security)
 10. [Outlook](#outlook)
+11. [License](#license)
 
 ## Status and Warning
 
@@ -463,3 +464,7 @@ Ideas without commitment:
 
 * **Single occurrences and series:** EventKit could also change a single occurrence (`EKSpanThisEvent`), move or delete a whole series, and create recurring events. A Swift helper instead of JXA would make that code typed and testable.
 * **Mobile use:** From a phone this would only work through a hosted remote MCP server (e.g. via CalDAV with OAuth sign-in) or through a bridge such as Google Calendar. That is not part of this project.
+
+## License
+
+MIT, see `LICENSE`.
