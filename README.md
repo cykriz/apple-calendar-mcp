@@ -2,7 +2,7 @@
 
 A small, local MCP server for macOS. It lets Claude Desktop read your Apple Calendar and create, update and delete events. It talks to the macOS calendar store through EventKit, Apple's calendar framework; Calendar.app itself is not controlled.
 
-MCP stands for Model Context Protocol. It is a standard through which Claude can use additional tools on your computer. This server provides five such tools.
+MCP stands for Model Context Protocol. It is a standard through which Claude can use additional tools on your computer. This server provides six such tools.
 
 ## Contents
 
@@ -46,6 +46,8 @@ Work through the items in order in a new chat in Claude Desktop. After each step
 - [ ] Deliberately use a wrong calendar name. Do you get the message "Calendar not found"?
 - [ ] Ask for a day on which a weekly event that started months ago recurs. Does it appear with `recurring: true`?
 - [ ] Ask for a range with an all-day event. Is its `end` the day after the last day, 00:00?
+- [ ] "What do I have next month, without holidays?" Are the holiday calendar's events left out (`excludeCalendars`)?
+- [ ] Ask for the notes of an event with long notes. Does Claude use `get_event` and show the full notes?
 - [ ] Ask Claude to move a recurring event. Do you get the error "Recurring event: start/end would move the whole series"?
 - [ ] Ask Claude to delete one occurrence of a recurring test event. Does it ask first, and is only that occurrence gone in Calendar.app?
 
@@ -204,7 +206,7 @@ Replace `/usr/local/bin/node` with the output of `which node`. The `node_modules
 
 Claude picks the tools itself. You just write in normal language what you want.
 
-Every tool rejects parameters it does not know. `list_calendars` and `list_events` are marked read-only for Claude; `delete_event` is marked destructive.
+Every tool rejects parameters it does not know. `list_calendars`, `list_events` and `get_event` are marked read-only for Claude; `delete_event` is marked destructive.
 
 <!-- load-bearing -->
 ### Date Rules
@@ -224,7 +226,7 @@ Values in another format and impossible dates such as `2026-02-30` are rejected 
 
 ### The event object
 
-`list_events`, `create_event`, `update_event` and `delete_event` always return events in this shape:
+`get_event`, `create_event`, `update_event` and `delete_event` always return events in this shape, and so does `list_events` with `verbose: true`. Without `verbose`, `list_events` returns a short form of it (see [list_events](#list_events)):
 
 | Field | Meaning |
 |---|---|
@@ -238,6 +240,8 @@ Values in another format and impossible dates such as `2026-02-30` are rejected 
 | `calendar` | Name of the calendar. |
 | `recurring` | `true` if the event belongs to a recurring series. All occurrences share the series `uid`; `update_event` changes the whole series, `delete_event` deletes one occurrence (see there). |
 | `warning` | Only from `create_event`, only when the alert could not be set: the reason. |
+| `notesTruncated` | Only from `list_events` in the short form, only when `notes` was cut to `notesMaxChars`: `true`. The full notes come from `get_event`. |
+| `count` | Only from `list_events` with `collapseRecurring: true`, only on recurring events: the number of occurrences of the series in the range. |
 
 Example:
 
@@ -278,29 +282,57 @@ Example:
 
 **Purpose:** Lists events in a time range. It finds all events that touch the range. An event that starts before `start` and ends after it is included as well. A recurring event appears once per occurrence in the range, each with `recurring: true` and the same series `uid`.
 
+By default the answer is kept short to save tokens:
+* Each event carries only `uid`, `title`, `start`, `end`, `allDay`, `calendar`, `recurring` and `location`, and no notes.
+* Fields that are empty or `false` are left out: a missing `location` means none, a missing `allDay` or `recurring` means `false`.
+* The JSON is not indented.
+
+Nothing is lost. `verbose: true` returns the full event objects as before, and `get_event` returns one event in full, notes included.
+
 | Parameter | Required | Meaning |
 |---|---|---|
 | `start` | yes | Start of the range. |
 | `end` | yes | End of the range, **exclusive**. |
 | `calendar` | no | Search only this calendar. Without it: all calendars. |
+| `calendars` | no | Search only these calendars (list of names). Not together with `calendar`. |
+| `excludeCalendars` | no | Leave out these calendars (list of names), e.g. holidays or birthdays. Names that match no calendar are ignored. |
 | `query` | no | Keep only events whose title contains this text (case-insensitive), e.g. `dentist`. At least one character. |
 | `limit` | no | Maximum number of events returned, 1 to 500. Default: 100. |
+| `fields` | no | Fields per event, from the [event object](#the-event-object) fields. `uid` is always included. Fields named here stay in the answer even when empty. |
+| `includeNotes` | no | `true` adds `notes`, cut to `notesMaxChars`. |
+| `notesMaxChars` | no | Maximum length of `notes` in characters, 1 to 100000. Default: 300. Cut notes carry `notesTruncated: true`. Only with `includeNotes` or `notes` in `fields`. |
+| `collapseRecurring` | no | `true` lists each recurring series once per calendar, at its first occurrence in the range, with `count`. Default: `false`. The other occurrences' starts (needed by `delete_event`) only appear without it. |
+| `verbose` | no | `true` returns the full event objects exactly as before: all fields, full notes, every occurrence, indented JSON. Not together with `fields`, `includeNotes`, `notesMaxChars` or `collapseRecurring`. |
+
+`excludeCalendars`, `query` and `collapseRecurring` apply before `limit`.
 
 The range may span at most 366 days. A longer range returns the error "Range too long: at most 366 days per call. Split the query."
 
-**Returns:** an object with the event objects sorted by start (`events`) and `truncated`. If more events (after `query`) exist than `limit`, only the first ones are returned, `truncated` is `true` and `note` says how many there were:
+**Returns:** an object with the events sorted by start (`events`) and `truncated`. If more events exist than `limit`, only the first ones are returned, `truncated` is `true` and `note` says how many there were:
 
 ```json
-{
-  "events": [{ "uid": "...", "title": "Dentist", "...": "..." }],
-  "truncated": true,
-  "note": "Showing the first 100 of 140 events. Narrow the range, pass calendar or query, or raise limit (max 500)."
-}
+{"events":[{"uid":"...","title":"Dentist","start":"2026-11-08T10:00","end":"2026-11-08T11:00","calendar":"Private"}],"truncated":true,"note":"Showing the first 100 of 140 events. Narrow the range, pass calendar or query, or raise limit (max 500)."}
 ```
 
 **Examples:**
 * "What's in my Work calendar next week?"
 * "When is my next dentist appointment this year?" (uses `query`)
+* "What do I have from September to December, without holidays and birthdays?" (uses `excludeCalendars`)
+
+### get_event
+
+**Purpose:** Returns one event in full, including the notes that `list_events` leaves out or cuts.
+
+| Parameter | Required | Meaning |
+|---|---|---|
+| `uid` | yes | Identifier of the event (from `list_events`). |
+| `occurrence` | no | Recurring events only: `start` of one occurrence (from `list_events`). Without it a recurring event returns the series, with the start and end of its first occurrence. |
+
+An occurrence changed on its own in Calendar.app can have its own notes; `occurrence` returns exactly that occurrence. `occurrence` on a single event is rejected with "Not a recurring event: call get_event without occurrence."
+
+**Returns:** the [event object](#the-event-object).
+
+**Example:** "What are the notes of my dentist appointment?"
 
 ### create_event
 
@@ -358,7 +390,7 @@ The range may span at most 366 days. A longer range returns the error "Range too
 | Parameter | Required | Meaning |
 |---|---|---|
 | `uid` | yes | Identifier of the event (from `list_events`). |
-| `occurrence` | no | Recurring events only: `start` of the single occurrence to delete (from `list_events`). |
+| `occurrence` | no | Recurring events only: `start` of the single occurrence to delete (from `list_events` without `collapseRecurring`). |
 
 **Recurring events** (`recurring: true`): without `occurrence` the call is rejected, and Claude asks you whether to delete only that occurrence. With `occurrence` exactly that one occurrence is deleted. A whole series can only be deleted in Calendar.app.
 
@@ -391,7 +423,8 @@ Every tool calls the function `jxa()`. It builds a script from three parts and r
    * `findCal()` looks up a calendar by name (first match).
    * `findEvent()` looks up an event directly by `uid` (`calendarItemsWithExternalIdentifier`), without searching the calendars one by one; a series resolves to its first occurrence.
    * `toEvent()` builds the event object; `ekToEvent()` fills it from an EventKit event.
-   * `ekEvents()` reads the events of a range for `list_events`. EventKit expands recurring events into single occurrences.
+   * `ekEvents()` reads the events of a range for `list_events`, from all calendars or only the named ones. EventKit expands recurring events into single occurrences. Filters, the short form and `collapseRecurring` are applied afterwards in the server (Node), not in the script.
+   * `findOccurrence()` finds one occurrence of a recurring event by its start, for `get_event` and `delete_event`.
    * `ekSave()` and `ekRemove()` write a change and turn a refusal into the error "Calendar refused the change: …".
    * `ekDeleteOccurrence()` deletes one occurrence of a recurring event for `delete_event`.
    * `setRange()` sets a new start and end for `update_event` (keeps the duration if only `start` is given).
@@ -423,7 +456,7 @@ The benefit: a title like `Meeting "Project" ");` cannot break the script or inj
 * **Alerts:** If setting the alert fails, the event exists without an alert; the result then carries a `warning` field.
 * **Speed:** Measured on a Mac with 14 calendars: every tool call took under 0.4 s, a full year across all calendars included (310 events, 120 KB). Very long ranges with many events can still hit `limit` or the limits from [How It Works](#how-it-works); then pass `calendar` or `query`.
 * **Deletion is permanent.** `delete_event` deletes without a trash.
-* **Duplicate calendar names:** If two calendars have the same name (e.g. "Calendar" in iCloud and locally), the first one is always used.
+* **Duplicate calendar names:** If two calendars have the same name (e.g. "Calendar" in iCloud and locally), the first one is always used; `excludeCalendars` leaves out every calendar with that name.
 * **update_event** can neither change the calendar nor make an event all-day (or the reverse) nor change alerts.
 * **System texts:** the reason in "Calendar refused the change: …" comes from macOS and is in the system language.
 * **Same event in several calendars:** if an invitation exists in two accounts with the same `uid`, the tools act on the first one EventKit returns.
@@ -444,7 +477,11 @@ The benefit: a title like `Meeting "Project" ");` cannot break the script or inj
 | "Input validation error: …" | A date not in the format `YYYY-MM-DD` / `YYYY-MM-DDTHH:MM` or an impossible date, a parameter the tool does not know, or a value out of range | Rephrase the request; see [Date Rules](#date-rules) and the tool's parameter table. |
 | "osascript was stopped (…)", "osascript failed with exit code …" or "spawn osascript ENOENT" | `osascript` was ended from outside, failed without a message, or is missing (not macOS) | Try again; if it repeats, check the Calendars access (see [7. Allow calendar access](#7-allow-calendar-access)). |
 | "Recurring event: ask the user whether to delete only one occurrence, …" | `delete_event` without `occurrence` on an event with `recurring: true` | Confirm the single occurrence; delete a whole series in Calendar.app. |
-| "Occurrence not found: …" | `occurrence` does not match the occurrence's `start` | Use `start` from a fresh `list_events`. |
+| "Occurrence not found: …" | `occurrence` does not match the occurrence's `start` | Use `start` from a fresh `list_events` without `collapseRecurring`. |
+| "Not a recurring event: call get_event without occurrence." | `get_event` with `occurrence` on a single event | Call `get_event` without `occurrence`. |
+| "verbose returns the full event objects: …" | `list_events` with `verbose` and one of `fields`, `includeNotes`, `notesMaxChars`, `collapseRecurring` | Use either `verbose` or the short-form options. |
+| "Pass either calendar or calendars, not both." | `list_events` with both `calendar` and `calendars` | Put all names into `calendars`. |
+| "notesMaxChars needs includeNotes or notes in fields." | `notesMaxChars` without notes being requested | Add `includeNotes: true`, or leave out `notesMaxChars`. |
 | "Not a recurring event: delete it without occurrence." | `occurrence` passed for a single event | Delete without `occurrence`. |
 | "Calendar refused the change: …" | EventKit rejected the save or deletion, e.g. read-only calendar or end before start; the reason follows in the system language | Check `writable` with `list_calendars` and the dates; see [Date Rules](#date-rules). |
 | "Recurring event: start/end would move the whole series. …" | `update_event` with `start`/`end` on an event with `recurring: true` | Change the time in Calendar.app; title, location and notes can still be changed. |
